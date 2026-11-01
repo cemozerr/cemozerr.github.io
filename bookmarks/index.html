@@ -243,6 +243,31 @@
   .quote-thread .tw:hover { background: transparent; }
   .quote-thread .tw:last-child { border-bottom: 0; }
 
+  .vlink { position: relative; display: block; }
+  .vlink img { width: 100%; display: block; max-height: 510px; object-fit: cover; background: var(--card); }
+  .vlink .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 56px; border-radius: 9999px;
+    background: var(--blue); color: #fff; display: grid; place-items: center; border: 4px solid #fff; }
+  .vlink .play svg.i { width: 24px; height: 24px; margin-left: 3px; }
+  .focal.has-above { padding-top: 4px; }
+  .quote.openable { cursor: pointer; }
+  .quote.openable:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .article-card { border-top: 1px solid var(--line); }
+  .quote-body + .article-card { border-top: 0; }
+  .article-card .media { margin: 0; border: 0; border-radius: 0; }
+  .article-card .media.n1 img { max-height: 260px; }
+  .article-meta { padding: 10px 12px 12px; }
+  .article-kicker { color: var(--muted); font-size: 13px; line-height: 16px; display: flex; align-items: center; gap: 4px; }
+  .article-title { font-weight: 800; font-size: 17px; line-height: 22px; margin-top: 2px; }
+  .article-preview { color: var(--muted); margin-top: 4px; }
+  .article-full { margin-top: 12px; font-size: 17px; line-height: 26px; }
+  .article-full .article-h1 { font-size: 28px; line-height: 34px; font-weight: 800; letter-spacing: -.02em; margin: 4px 0 12px; }
+  .article-full h2 { font-size: 21px; line-height: 28px; font-weight: 800; margin: 24px 0 8px; }
+  .article-full p { margin: 0 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .article-full ul, .article-full ol { margin: 0 0 14px; padding-left: 24px; }
+  .article-full li { margin-bottom: 6px; }
+  .article-full blockquote { margin: 0 0 14px; padding-left: 14px; border-left: 3px solid var(--line-strong); color: var(--muted); }
+  .article-full .media { margin: 4px 0 16px; }
+  .quoted-by { padding: 12px 16px 0; color: var(--muted); font-size: 14px; }
   .thread-hint { display: inline-block; color: var(--blue); margin-top: 12px; }
   .thread-hint:hover { text-decoration: underline; }
 
@@ -470,7 +495,8 @@
     share: '<path d="M12 3v13"/><path d="M7 8l5-5 5 5"/><path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>',
     out: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14L21 3"/>',
     note: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h5"/>',
-    chev: '<path d="M6 9l6 6 6-6"/>'
+    chev: '<path d="M6 9l6 6 6-6"/>',
+    play: '<path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>'
   };
   function icon(name) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[name] + "</svg>"; }
   var VBADGE = '<svg class="vbadge" viewBox="0 0 24 24" aria-label="Verified"><circle cx="12" cy="12" r="10"/><path d="M7.5 12.4l3 3 6-6.6"/></svg>';
@@ -531,8 +557,9 @@
 
   var AV_COLORS = ["#1d9bf0", "#7856ff", "#f91880", "#ff7a00", "#00ba7c", "#ffd400"];
   function avatar(author, cls) {
-    var src = asset(author.avatar);
     cls = "av" + (cls ? " " + cls : "");
+    if (isLazy(author.avatar)) return '<img class="' + cls + '" data-asset="' + esc(author.avatar) + '" alt="">';
+    var src = asset(author.avatar);
     if (src) return '<img class="' + cls + '" src="' + src + '" alt="" loading="lazy" decoding="async">';
     var h = 0, s = author.handle || author.name || "?";
     for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
@@ -561,6 +588,11 @@
     var n = Math.min(list.length, 4);
     return '<div class="media n' + n + '">' + list.slice(0, 4).map(function (m) {
       var ratio = m.w && m.h ? ' style="aspect-ratio:' + m.w + " / " + m.h + '"' : "";
+      if (m.type === "video-link") {
+        var pAttr = isLazy(m.poster) ? ' data-asset="' + esc(m.poster) + '"' : ' src="' + asset(m.poster) + '"';
+        return '<a class="vlink" href="' + esc(m.url) + '" target="_blank" rel="noopener noreferrer" title="Play on X">' +
+          "<img" + pAttr + ratio + ' alt="Video">' + '<span class="play">' + icon("play") + "</span></a>";
+      }
       if (m.type === "video") {
         var vAttrs = isLazy(m.src) ? ' data-asset="' + esc(m.src) + '"' : ' src="' + asset(m.src) + '"';
         if (m.poster) vAttrs += isLazy(m.poster) ? ' data-poster-asset="' + esc(m.poster) + '"' : ' poster="' + asset(m.poster) + '"';
@@ -640,20 +672,43 @@
   }
 
   // mode: "timeline" (short card), "detail" (full text; quoted thread behind a toggle)
+  // X Article: compact card (cover, title, preview) or the full body
+  function articleHtml(a, mode) {
+    if (!a) return "";
+    var cover = a.cover && a.cover.src ? mediaHtml([{ type: "image", src: a.cover.src, w: a.cover.w, h: a.cover.h }]) : "";
+    if (mode !== "full") {
+      return '<div class="article-card">' + cover.replace('class="media n1"', 'class="media n1 article-cover"') +
+        '<div class="article-meta"><div class="article-kicker">Article</div><div class="article-title">' + esc(a.title) + "</div>" +
+        '<div class="article-preview">' + esc(truncate(a.preview || "", 160).text) + "</div></div></div>";
+    }
+    var out = '<div class="article-full"><h1 class="article-h1">' + esc(a.title) + "</h1>" + cover, list = null;
+    (a.blocks || []).forEach(function (b) {
+      var isList = b.t === "ul" || b.t === "ol";
+      if (list && (!isList || list !== b.t)) { out += "</" + list + ">"; list = null; }
+      if (isList && !list) { out += "<" + b.t + ">"; list = b.t; }
+      if (isList) out += "<li>" + richText(b.text) + "</li>";
+      else if (b.t === "h") out += "<h2>" + richText(b.text) + "</h2>";
+      else if (b.t === "q") out += "<blockquote>" + richText(b.text) + "</blockquote>";
+      else if (b.t === "img") out += mediaHtml([{ type: "image", src: b.src, w: b.w, h: b.h }]);
+      else out += "<p>" + richText(b.text) + "</p>";
+    });
+    if (list) out += "</" + list + ">";
+    return out + "</div>";
+  }
+
+  // quoted tweet card; clicking it opens the quoted tweet as its own page (#/<slug>/q)
   function quoteHtml(q, bm, mode) {
     if (!q) return "";
     var t = q.thread || [];
-    var body = mode === "detail" ? q.text : truncate(q.text, 200).text;
-    var html = '<div class="quote"><div class="quote-body">' +
+    var body = truncate(q.text || "", mode === "detail" ? 280 : 200);
+    var openable = bm && bm.slug && !bm.isQuoteView && bm.tweets && bm.tweets[0] && bm.tweets[0].quote === q;
+    var attrs = openable ? ' data-open-quote="' + esc(bm.slug) + '" role="link" tabindex="0"' : (q.url ? ' data-x="' + esc(q.url) + '" role="link"' : "");
+    var html = '<div class="quote' + (openable || q.url ? " openable" : "") + '"' + attrs + '><div class="quote-body">' +
       head(q.author, q.time, { smallAvatar: true }) +
-      '<div class="tw-text">' + richText(body) + "</div>";
-    if (t.length && mode === "detail") html += '<button type="button" class="quote-thread-link" data-expand-quote>Show this thread · ' + (t.length + 1) + " posts</button>";
-    html += "</div>" + mediaHtml(q.media);
-    if (t.length && mode === "detail") {
-      html += '<div class="quote-thread" hidden>' + t.map(function (p, i) {
-        return tweetRow(q.author, p, bm, { static: true, chainUp: true, chainDown: i < t.length - 1, expanded: true, noActions: true });
-      }).join("") + "</div>";
-    }
+      (body.text ? '<div class="tw-text">' + richText(body.text) + "</div>" : "") +
+      (body.cut ? '<span class="quote-thread-link">Show more</span>' : "") +
+      (t.length ? '<span class="quote-thread-link">Show this thread · ' + (t.length + 1) + " posts</span>" : "") +
+      "</div>" + mediaHtml(q.media) + articleHtml(q.article, "card");
     return html + "</div>";
   }
 
@@ -683,7 +738,8 @@
     bm.tweets.forEach(function (t) {
       parts.push(t.text);
       if (t.quote) {
-        parts.push(t.quote.author.name, t.quote.author.handle, t.quote.text);
+        parts.push(t.quote.author.name, t.quote.author.handle, t.quote.text || "");
+        if (t.quote.article) parts.push(t.quote.article.title, t.quote.article.preview || "");
         (t.quote.thread || []).forEach(function (p) { parts.push(p.text); });
       }
     });
@@ -725,8 +781,20 @@
     afterRender(view, q);
   }
 
-  function renderDetail(slug) {
-    var bm = S.data.bookmarks.filter(function (b) { return b.slug === slug; })[0];
+  function quoteView(bm) {
+    var q = bm.tweets[0] && bm.tweets[0].quote;
+    if (!q) return null;
+    return {
+      slug: bm.slug, isQuoteView: true, quotedBy: bm,
+      url: q.url || bm.url, author: q.author,
+      tweets: [{ text: q.text || "", time: q.time, stats: q.stats, media: q.media, article: q.article }].concat(q.thread || []),
+      above: q.above || [], replies: q.replies || [], notes: q.notes || [], capture: q.capture || ""
+    };
+  }
+
+  function renderDetail(slug, sub) {
+    var root = S.data.bookmarks.filter(function (b) { return b.slug === slug; })[0];
+    var bm = root && sub === "q" ? quoteView(root) : root;
     if (!bm) { location.hash = ""; return; }
     setHeader(true, bm);
     var first = bm.tweets[0], rest = bm.tweets.slice(1);
@@ -739,12 +807,18 @@
     if (st.likes != null) statBits.push("<span><b>" + fmtFull(st.likes) + "</b> Likes</span>");
     if (st.bookmarks != null) statBits.push("<span><b>" + fmtFull(st.bookmarks) + "</b> Bookmarks</span>");
 
-    var html = '<article class="focal' + (chainDown ? " chain" : "") + '">' +
+    var above = (bm.above || []).map(function (t, i) {
+      return tweetRow(t.author || bm.author, t, bm, { static: true, chainUp: i > 0, chainDown: true, expanded: true, url: t.url || bm.url });
+    }).join("");
+    var html = (bm.isQuoteView ? '<div class="quoted-by">Quoted by <a href="#/' + esc(bm.slug) + '" data-nav>' + esc(bm.quotedBy.author.name) + " @" + esc(bm.quotedBy.author.handle) + "</a></div>" : "") +
+      above +
+      '<article class="focal' + (chainDown ? " chain" : "") + (above ? " has-above" : "") + '">' +
       '<div class="focal-head">' + avatar(bm.author) +
         '<div class="who"><a class="nm" href="' + profileUrl(bm.author) + '" target="_blank" rel="noopener noreferrer">' + esc(bm.author.name) + (bm.author.verified ? VBADGE : "") + "</a>" +
         '<div class="hd">@' + esc(bm.author.handle) + "</div></div></div>" +
-      '<div class="tw-text">' + richText(first.text) + "</div>" +
+      (first.text ? '<div class="tw-text">' + richText(first.text) + "</div>" : "") +
       mediaHtml(first.media) +
+      articleHtml(first.article, "full") +
       quoteHtml(first.quote, bm, "detail") +
       '<div class="focal-meta"><a href="' + esc(bm.url) + '" target="_blank" rel="noopener noreferrer">' + esc(fullTime(first.time)) + "</a>" +
         (st.views != null ? ' · <b>' + fmtNum(st.views) + "</b> Views" : "") + "</div>" +
@@ -765,9 +839,9 @@
     }
 
     if (bm.replies && bm.replies.length) {
-      html += '<div class="section-h">Replies<span class="sub">A few worth keeping</span></div>';
+      html += '<div class="section-h">Replies</div>';
       html += bm.replies.map(function (r) {
-        return tweetRow(r.author, r, bm, { static: true, expanded: true, replyTo: bm.author });
+        return tweetRow(r.author, r, bm, { static: true, expanded: true, replyTo: bm.author, url: r.url });
       }).join("");
     }
 
@@ -822,8 +896,8 @@
   }
 
   function route() {
-    var m = /^#\/(.+)$/.exec(location.hash);
-    if (m) renderDetail(decodeURIComponent(m[1]));
+    var m = /^#\/([^/]+)(?:\/(q))?$/.exec(location.hash);
+    if (m) renderDetail(decodeURIComponent(m[1]), m[2]);
     else { renderList(); window.scrollTo(0, S.scrollY || 0); }
   }
 
@@ -847,21 +921,16 @@
       );
       return;
     }
-    var qx = el.closest("[data-expand-quote]");
-    if (qx) {
-      var th = qx.closest(".quote").querySelector(".quote-thread");
-      th.hidden = !th.hidden;
-      qx.textContent = th.hidden ? qx.textContent.replace(/^Hide/, "Show") : qx.textContent.replace(/^Show/, "Hide");
-      return;
-    }
+    var navA = el.closest("a[data-nav]");
+    if (navA) { e.preventDefault(); go(navA.getAttribute("href")); return; }
     var more = el.closest(".show-more");
     if (more && more.closest(".tw[data-slug]")) {
       var r = more.closest(".tw[data-slug]");
-      S.scrollY = window.scrollY; S.fromList = true;
-      location.hash = "#/" + encodeURIComponent(r.getAttribute("data-slug"));
+      go("#/" + encodeURIComponent(r.getAttribute("data-slug")));
       return;
     }
     var img = el.closest("img[data-zoom]");
+    if (img && img.closest(".quote.openable")) img = null;   // media inside a quote card opens the quoted post, like X
     if (img && !img.getAttribute("src")) return;
     if (img) {
       var lb = $("lightbox");
@@ -870,12 +939,20 @@
       return;
     }
     if (el.closest("a, button, video, summary, input, label")) return;
+    if (window.getSelection && String(window.getSelection()).length) return;
+    var xq = el.closest(".quote[data-x]");
+    if (xq) { window.open(xq.getAttribute("data-x"), "_blank", "noopener"); return; }
+    var oq = el.closest("[data-open-quote]");
+    if (oq) { go("#/" + encodeURIComponent(oq.getAttribute("data-open-quote")) + "/q"); return; }
     var row = el.closest(".tw[data-slug]");
-    if (row && !(window.getSelection && String(window.getSelection()).length)) {
-      S.scrollY = window.scrollY;
-      S.fromList = true;
-      location.hash = "#/" + encodeURIComponent(row.getAttribute("data-slug"));
-    }
+    if (row) go("#/" + encodeURIComponent(row.getAttribute("data-slug")));
+  }
+
+  // in-app navigation keeps a depth count so Back walks back through posts, then to the list
+  function go(hash) {
+    if (!location.hash) S.scrollY = window.scrollY;
+    S.depth = (S.depth || 0) + 1;
+    location.hash = hash;
   }
 
   function render(payload) {
@@ -892,7 +969,7 @@
     Object.keys(S.blobs).forEach(function (k) { URL.revokeObjectURL(S.blobs[k]); });
     if (S.io) { S.io.disconnect(); S.io = null; }
     S.key = null; S.pending = {}; S.gen++;
-    S.data = null; S.blobs = {}; S.fromList = false; S.q = ""; S.author = ""; S.scrollY = 0;
+    S.data = null; S.blobs = {}; S.depth = 0; S.q = ""; S.author = ""; S.scrollY = 0;
     $("view").textContent = ""; $("people").textContent = ""; $("rail-me").textContent = "";
     $("q").value = ""; $("pw").value = ""; $("err").textContent = "";
     $("app").hidden = true; $("gate").hidden = false;
@@ -932,7 +1009,7 @@
   });
   $("filter-clear").addEventListener("click", function () { S.author = ""; route(); });
   $("back").addEventListener("click", function () {
-    if (S.fromList) { S.fromList = false; history.back(); }
+    if (S.depth > 0) { S.depth--; history.back(); }
     else location.hash = "";
   });
   $("nav-bm").addEventListener("click", function (e) { e.preventDefault(); S.author = ""; S.scrollY = 0; if (location.hash) location.hash = ""; else route(); });
@@ -946,6 +1023,9 @@
   $("q-clear").addEventListener("click", function (e) { e.preventDefault(); $("q").value = ""; this.hidden = true; S.q = ""; renderList(); $("q").focus(); });
   $("lightbox").addEventListener("click", function () { this.hidden = true; });
   window.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && document.activeElement && document.activeElement.hasAttribute("data-open-quote")) {
+      go("#/" + encodeURIComponent(document.activeElement.getAttribute("data-open-quote")) + "/q");
+    }
     if (e.key === "Escape") {
       if (!$("lightbox").hidden) $("lightbox").hidden = true;
       else if (/^#\//.test(location.hash)) location.hash = "";
