@@ -156,6 +156,17 @@
   .topbar .mobile-only { display: none; }
   @media (max-width: 699px) { .topbar .mobile-only { display: grid; } }
   .search-row { padding: 0 16px 10px; }
+  .tabs { display: flex; border-top: 1px solid var(--line); }
+  .tabs button {
+    flex: 1; height: 53px; display: grid; place-items: center; color: var(--muted); font-weight: 500; font-size: 15px;
+    transition: background-color .15s;
+  }
+  .tabs button:hover { background: var(--press); }
+  .tabs button span { position: relative; height: 53px; line-height: 53px; }
+  .tabs button.on { color: var(--fg); font-weight: 700; }
+  .tabs button.on span::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; border-radius: 9999px; background: var(--blue);
+  }
   .search {
     display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 16px;
     background: var(--field); border: 1px solid var(--field); border-radius: 9999px; color: var(--muted);
@@ -391,6 +402,7 @@
       <a class="rail-brand" href="/" title="cemozer.co" aria-label="cemozer.co home"><svg viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></a>
       <a class="nav-item" href="/"><svg class="i" viewBox="0 0 24 24"><path d="M3 9.5l9-7 9 7V20a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg><span class="lbl">Home</span></a>
       <a class="nav-item active" href="#" id="nav-bm"><svg class="i" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg><span class="lbl">Bookmarks</span></a>
+      <a class="nav-item" href="#likes" id="nav-likes"><svg class="i" viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-9.2-9.4C1.6 7.6 4 4.5 7.3 4.5c2 0 3.6 1.1 4.7 2.7 1.1-1.6 2.7-2.7 4.7-2.7 3.3 0 5.7 3.1 4.5 6.6-1.7 4.8-9.2 9.4-9.2 9.4z"/></svg><span class="lbl">Likes</span></a>
       <button class="nav-item" type="button" data-lock><svg class="i" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="11" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="lbl">Lock</span></button>
       <div class="rail-spacer"></div>
       <div class="rail-me" id="rail-me"></div>
@@ -414,6 +426,7 @@
           <button class="clear" id="q-clear" type="button" aria-label="Clear search" hidden><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </label>
       </div>
+      <nav class="tabs" id="tabs" aria-label="Lists"><button type="button" data-tab="bookmarks"><span>Bookmarks</span></button><button type="button" data-tab="likes"><span>Likes</span></button></nav>
       <div id="filter-pill-wrap" hidden><span class="filter-pill"><span id="filter-pill-text"></span><button type="button" id="filter-clear" aria-label="Clear filter"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span></div>
     </div>
     <div id="view"></div>
@@ -422,7 +435,7 @@
   <aside class="side">
     <div class="side-sticky">
       <div class="panel">
-        <h3>Saved from</h3>
+        <h3 id="people-title">Saved from</h3>
         <div id="people"></div>
       </div>
       <div class="side-foot">Everything on this page — text, images, video — is encrypted. Media downloads only when you scroll near it, and locking wipes everything from the page.</div>
@@ -470,7 +483,14 @@
 
   /* ============================== state =============================== */
   var $ = function (id) { return document.getElementById(id); };
-  var S = { data: null, blobs: {}, pending: {}, gen: 0, key: null, io: null, q: "", author: "", scrollY: 0 };
+  var S = { data: null, blobs: {}, pending: {}, gen: 0, key: null, io: null, q: "", author: "", scrollY: 0, tab: "bookmarks" };
+  var TAB = { bookmarks: { title: "Bookmarks", one: "bookmark", many: "bookmarks", from: "Saved from" },
+              likes: { title: "Likes", one: "like", many: "likes", from: "Liked from" } };
+  function inTab(b, tab) { return (b.lists || ["bookmarks"]).indexOf(tab || S.tab) !== -1; }
+  function tabItems(tab) { return S.data.bookmarks.filter(function (b) { return inTab(b, tab); }); }
+  function listHash() { return S.tab === "likes" ? "#likes" : ""; }
+  function isDetail() { return /^#\//.test(location.hash); }
+  function toList() { var h = listHash(); if ((location.hash || "") !== h) location.hash = h; else route(); }
 
   // assets arrive as data: URIs; turn each into a blob: URL once (video needs it on Safari)
   function asset(key) {
@@ -750,26 +770,38 @@
   function setHeader(detail, bm) {
     $("back").hidden = !detail;
     $("search-row").hidden = !!detail;
-    $("title").textContent = detail ? "Post" : "Bookmarks";
-    $("subtitle").textContent = detail ? "" : "@cemozerr · " + S.data.bookmarks.length + " saved";
+    var T = TAB[S.tab], n = tabItems().length;
+    $("title").textContent = detail ? "Post" : T.title;
+    $("subtitle").textContent = detail ? "" : "@cemozerr · " + n + " " + (n === 1 ? T.one : T.many);
+    $("tabs").hidden = !!detail;
+    $("q").placeholder = "Search " + T.title;
+    $("people-title").textContent = T.from;
+    document.querySelectorAll("#tabs [data-tab]").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === S.tab); });
+    $("nav-bm").classList.toggle("active", S.tab === "bookmarks");
+    $("nav-likes").classList.toggle("active", S.tab === "likes");
     $("filter-pill-wrap").hidden = detail || !S.author;
     if (S.author && !detail) {
-      var a = S.data.bookmarks.filter(function (b) { return b.author.handle === S.author; })[0];
+      var a = tabItems().filter(function (b) { return b.author.handle === S.author; })[0];
       $("filter-pill-text").textContent = "From @" + (a ? a.author.handle : S.author);
     }
-    document.title = detail ? (bm.author.name + " on X: “" + bm.tweets[0].text.slice(0, 60).replace(/\s+/g, " ") + "…” · Bookmarks") : "Bookmarks";
+    document.title = detail ? (bm.author.name + " on X: “" + bm.tweets[0].text.slice(0, 60).replace(/\s+/g, " ") + "…” · " + T.title) : T.title;
     renderPeople();
   }
 
   function renderList() {
     setHeader(false);
     var q = S.q.trim().toLowerCase();
-    var list = S.data.bookmarks.filter(function (b) {
+    var all = tabItems(), T = TAB[S.tab];
+    var list = all.filter(function (b) {
       if (S.author && b.author.handle !== S.author) return false;
       if (q && allText(b).indexOf(q) === -1) return false;
       return true;
     });
     var view = $("view");
+    if (!all.length) {
+      view.innerHTML = '<div class="empty"><h3>No ' + T.many + ' yet</h3><p>' + (S.tab === "likes" ? "Posts you like on X show up here after the next sync." : "Posts you bookmark on X show up here after the next sync.") + '</p></div>';
+      return;
+    }
     if (!list.length) {
       view.innerHTML = '<div class="empty"><h3>No results for “' + esc(S.q || "@" + S.author) + '”</h3><p>Try searching for something else, or clear the filter.</p></div>';
       return;
@@ -777,7 +809,7 @@
     view.innerHTML = list.map(function (b) {
       var t = b.tweets[0];
       return tweetRow(b.author, t, b, { slug: b.slug, threadHint: b.tweets.length > 1 ? b.tweets.length : 0, url: b.url });
-    }).join("") + '<div class="end">' + (q || S.author ? list.length + " of " + S.data.bookmarks.length + " bookmarks" : "You’ve reached the end of your bookmarks.") + "</div>";
+    }).join("") + '<div class="end">' + (q || S.author ? list.length + " of " + all.length + " " + T.many : "You’ve reached the end of your " + T.many + ".") + "</div>";
     afterRender(view, q);
   }
 
@@ -795,7 +827,7 @@
   function renderDetail(slug, sub) {
     var root = S.data.bookmarks.filter(function (b) { return b.slug === slug; })[0];
     var bm = root && sub === "q" ? quoteView(root) : root;
-    if (!bm) { location.hash = ""; return; }
+    if (!bm) { location.hash = listHash(); return; }
     setHeader(true, bm);
     var first = bm.tweets[0], rest = bm.tweets.slice(1);
     var st = first.stats || {};
@@ -881,7 +913,7 @@
 
   function renderPeople() {
     var by = {};
-    S.data.bookmarks.forEach(function (b) {
+    tabItems().forEach(function (b) {
       var k = b.author.handle;
       if (!by[k]) by[k] = { a: b.author, n: 0, last: b.saved };
       by[k].n++;
@@ -898,7 +930,11 @@
   function route() {
     var m = /^#\/([^/]+)(?:\/(q))?$/.exec(location.hash);
     if (m) renderDetail(decodeURIComponent(m[1]), m[2]);
-    else { renderList(); window.scrollTo(0, S.scrollY || 0); }
+    else {
+      var tab = location.hash === "#likes" ? "likes" : "bookmarks";
+      if (tab !== S.tab) { S.tab = tab; S.author = ""; S.scrollY = 0; }
+      renderList(); window.scrollTo(0, S.scrollY || 0);
+    }
   }
 
   /* ============================== events ============================== */
@@ -950,7 +986,7 @@
 
   // in-app navigation keeps a depth count so Back walks back through posts, then to the list
   function go(hash) {
-    if (!location.hash) S.scrollY = window.scrollY;
+    if (!isDetail()) S.scrollY = window.scrollY;
     S.depth = (S.depth || 0) + 1;
     location.hash = hash;
   }
@@ -959,7 +995,7 @@
     if (!payload || (payload.version !== 2 && payload.version !== 3)) throw new Error("vault format not supported");
     S.data = payload;
     var me = { name: "Cem Ozer", handle: "cemozerr" };
-    $("rail-me").innerHTML = '<img class="av" src="/portrait-160.jpg" alt="" onerror="this.style.visibility=\'hidden\'">' + '<div class="who"><div style="font-weight:700">' + esc(me.name) + '</div><div style="color:var(--muted)">' + payload.bookmarks.length + " bookmarks</div></div>";
+    $("rail-me").innerHTML = '<img class="av" src="/portrait-160.jpg" alt="" onerror="this.style.visibility=\'hidden\'">' + '<div class="who"><div style="font-weight:700">' + esc(me.name) + '</div><div style="color:var(--muted)">' + tabItems("bookmarks").length + " bookmarks · " + tabItems("likes").length + " likes</div></div>";
     $("gate").hidden = true;
     $("app").hidden = false;
     route();
@@ -969,7 +1005,7 @@
     Object.keys(S.blobs).forEach(function (k) { URL.revokeObjectURL(S.blobs[k]); });
     if (S.io) { S.io.disconnect(); S.io = null; }
     S.key = null; S.pending = {}; S.gen++;
-    S.data = null; S.blobs = {}; S.depth = 0; S.q = ""; S.author = ""; S.scrollY = 0;
+    S.data = null; S.blobs = {}; S.depth = 0; S.q = ""; S.author = ""; S.scrollY = 0; S.tab = "bookmarks";
     $("view").textContent = ""; $("people").textContent = ""; $("rail-me").textContent = "";
     $("q").value = ""; $("pw").value = ""; $("err").textContent = "";
     $("app").hidden = true; $("gate").hidden = false;
@@ -1005,14 +1041,17 @@
     var h = p.getAttribute("data-author");
     S.author = S.author === h ? "" : h;
     S.scrollY = 0;
-    if (location.hash) location.hash = ""; else route();
+    if (isDetail()) location.hash = listHash(); else route();
   });
   $("filter-clear").addEventListener("click", function () { S.author = ""; route(); });
   $("back").addEventListener("click", function () {
     if (S.depth > 0) { S.depth--; history.back(); }
-    else location.hash = "";
+    else toList();
   });
-  $("nav-bm").addEventListener("click", function (e) { e.preventDefault(); S.author = ""; S.scrollY = 0; if (location.hash) location.hash = ""; else route(); });
+  function showTab(tab) { S.tab = tab; S.author = ""; S.scrollY = 0; toList(); }
+  $("nav-bm").addEventListener("click", function (e) { e.preventDefault(); showTab("bookmarks"); });
+  $("nav-likes").addEventListener("click", function (e) { e.preventDefault(); showTab("likes"); });
+  $("tabs").addEventListener("click", function (e) { var b = e.target.closest("[data-tab]"); if (b) showTab(b.getAttribute("data-tab")); });
   var qTimer;
   $("q").addEventListener("input", function () {
     $("q-clear").hidden = !this.value;
@@ -1028,9 +1067,9 @@
     }
     if (e.key === "Escape") {
       if (!$("lightbox").hidden) $("lightbox").hidden = true;
-      else if (/^#\//.test(location.hash)) location.hash = "";
+      else if (isDetail()) toList();
     }
-    if (e.key === "/" && !$("app").hidden && document.activeElement.tagName !== "INPUT" && !location.hash) { e.preventDefault(); $("q").focus(); }
+    if (e.key === "/" && !$("app").hidden && document.activeElement.tagName !== "INPUT" && !isDetail()) { e.preventDefault(); $("q").focus(); }
   });
   if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   window.addEventListener("hashchange", function () { if (S.data) route(); });
