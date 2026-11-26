@@ -478,12 +478,16 @@
       plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64ToBytes(V.iv) }, key, b64ToBytes(V.data));
     } catch (e) { throw new Error("wrong password"); }
     S.key = key;
-    return JSON.parse(new TextDecoder().decode(plain));
+    return JSON.parse(V.z ? await gunzipText(plain) : new TextDecoder().decode(plain));
+  }
+  function gunzipText(buf) {
+    if (!("DecompressionStream" in window)) return Promise.reject(new Error("this browser is too old (no DecompressionStream)"));
+    return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
   }
 
   /* ============================== state =============================== */
   var $ = function (id) { return document.getElementById(id); };
-  var S = { data: null, blobs: {}, pending: {}, gen: 0, key: null, io: null, q: "", author: "", scrollY: 0, tab: "bookmarks" };
+  var S = { data: null, full: {}, shown: 0, more: null, blobs: {}, pending: {}, gen: 0, key: null, io: null, q: "", author: "", scrollY: 0, tab: "bookmarks" };
   var TAB = { bookmarks: { title: "Bookmarks", one: "bookmark", many: "bookmarks", from: "Saved from" },
               likes: { title: "Likes", one: "like", many: "likes", from: "Liked from" } };
   function inTab(b, tab) { return (b.lists || ["bookmarks"]).indexOf(tab || S.tab) !== -1; }
@@ -719,7 +723,7 @@
   // quoted tweet card; clicking it opens the quoted tweet as its own page (#/<slug>/q)
   function quoteHtml(q, bm, mode) {
     if (!q) return "";
-    var t = q.thread || [];
+    var tl = q.thread ? q.thread.length : (q.tn || 0);
     var body = truncate(q.text || "", mode === "detail" ? 280 : 200);
     var openable = bm && bm.slug && !bm.isQuoteView && bm.tweets && bm.tweets[0] && bm.tweets[0].quote === q;
     var attrs = openable ? ' data-open-quote="' + esc(bm.slug) + '" role="link" tabindex="0"' : (q.url ? ' data-x="' + esc(q.url) + '" role="link"' : "");
@@ -727,7 +731,7 @@
       head(q.author, q.time, { smallAvatar: true }) +
       (body.text ? '<div class="tw-text">' + richText(body.text) + "</div>" : "") +
       (body.cut ? '<span class="quote-thread-link">Show more</span>' : "") +
-      (t.length ? '<span class="quote-thread-link">Show this thread · ' + (t.length + 1) + " posts</span>" : "") +
+      (tl ? '<span class="quote-thread-link">Show this thread · ' + (tl + 1) + " posts</span>" : "") +
       "</div>" + mediaHtml(q.media) + articleHtml(q.article, "card");
     return html + "</div>";
   }
@@ -754,7 +758,8 @@
   }
 
   function allText(bm) {
-    var parts = [bm.author.name, bm.author.handle];
+    if (bm._t) return bm._t;
+    var parts = [bm.author.name, bm.author.handle, bm.st || ""];
     bm.tweets.forEach(function (t) {
       parts.push(t.text);
       if (t.quote) {
@@ -763,7 +768,7 @@
         (t.quote.thread || []).forEach(function (p) { parts.push(p.text); });
       }
     });
-    return parts.join("\n").toLowerCase();
+    return (bm._t = parts.join("\n").toLowerCase());
   }
 
   /* ============================== views =============================== */
@@ -806,11 +811,31 @@
       view.innerHTML = '<div class="empty"><h3>No results for “' + esc(S.q || "@" + S.author) + '”</h3><p>Try searching for something else, or clear the filter.</p></div>';
       return;
     }
-    view.innerHTML = list.map(function (b) {
-      var t = b.tweets[0];
-      return tweetRow(b.author, t, b, { slug: b.slug, threadHint: b.tweets.length > 1 ? b.tweets.length : 0, url: b.url });
-    }).join("") + '<div class="end">' + (q || S.author ? list.length + " of " + all.length + " " + T.many : "You’ve reached the end of your " + T.many + ".") + "</div>";
-    afterRender(view, q);
+    // draw in pages of 40 as you scroll (thousands of posts); coming back from a post redraws as many as were shown
+    var end = '<div class="end">' + (q || S.author ? list.length + " of " + all.length + " " + T.many : "You’ve reached the end of your " + T.many + ".") + "</div>";
+    var gen = S.gen, listGen = (S.listGen = (S.listGen || 0) + 1), n = 0;
+    if (S.more) { S.more.disconnect(); S.more = null; }
+    view.textContent = "";
+    function page(count) {
+      var box = document.createElement("div");
+      box.innerHTML = list.slice(n, n + count).map(function (b) {
+        var tn = b.tn || b.tweets.length;
+        return tweetRow(b.author, b.tweets[0], b, { slug: b.slug, threadHint: tn > 1 ? tn : 0, url: b.url });
+      }).join("");
+      n = Math.min(list.length, n + count); S.shown = n;
+      afterRender(box, q);
+      while (box.firstChild) view.appendChild(box.firstChild);
+      var old = $("more"); if (old) old.remove();
+      if (n >= list.length) { view.insertAdjacentHTML("beforeend", end); return; }
+      view.insertAdjacentHTML("beforeend", '<div id="more" class="end">Loading more…</div>');
+      if (!("IntersectionObserver" in window)) { page(list.length - n); return; }
+      if (!S.more) S.more = new IntersectionObserver(function (es) {
+        if (gen !== S.gen || listGen !== S.listGen || isDetail()) return;
+        if (es.some(function (e) { return e.isIntersecting; })) page(40);
+      }, { rootMargin: "2000px 0px" });
+      S.more.observe($("more"));
+    }
+    page(S.scrollY ? Math.max(40, S.shown) : 40);
   }
 
   function quoteView(bm) {
@@ -824,8 +849,37 @@
     };
   }
 
+  // v4: the timeline index has only the first post; the full record (thread, replies, notes) is its own encrypted file
+  function loadFull(b) {
+    if (!b || !b.d) return Promise.resolve(b);
+    if (S.full[b.slug]) return Promise.resolve(S.full[b.slug]);
+    var a = S.data.assets[b.d], gen = S.gen;
+    return fetch(a.f).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer(); })
+      .then(function (buf) { var x = new Uint8Array(buf); return crypto.subtle.decrypt({ name: "AES-GCM", iv: x.slice(0, 12) }, S.key, x.slice(12)); })
+      .then(function (plain) { return a.z ? gunzipText(plain) : new TextDecoder().decode(plain); })
+      .then(function (txt) {
+        if (gen !== S.gen) throw new Error("locked");
+        var D = JSON.parse(txt);
+        Object.keys(D.assets).forEach(function (k) { if (!S.data.assets[k]) S.data.assets[k] = D.assets[k]; });
+        D.b.lists = b.lists;
+        return (S.full[b.slug] = D.b);
+      });
+  }
+
   function renderDetail(slug, sub) {
-    var root = S.data.bookmarks.filter(function (b) { return b.slug === slug; })[0];
+    var idx = S.data.bookmarks.filter(function (b) { return b.slug === slug; })[0];
+    if (!idx) { location.hash = listHash(); return; }
+    if (idx.d && !S.full[slug]) {
+      var want = location.hash;
+      setHeader(true, idx);
+      if (S.more) { S.more.disconnect(); S.more = null; }
+      $("view").innerHTML = '<div class="end">Loading post…</div>';
+      window.scrollTo(0, 0);
+      loadFull(idx).then(function () { if (location.hash === want) renderDetail(slug, sub); },
+        function (e) { if (location.hash === want) $("view").innerHTML = '<div class="empty"><h3>Could not load this post</h3><p>' + esc(e.message) + ' — check your connection and try again.</p></div>'; });
+      return;
+    }
+    var root = S.full[slug] || idx;
     var bm = root && sub === "q" ? quoteView(root) : root;
     if (!bm) { location.hash = listHash(); return; }
     setHeader(true, bm);
@@ -918,7 +972,9 @@
       if (!by[k]) by[k] = { a: b.author, n: 0, last: b.saved };
       by[k].n++;
     });
-    $("people").innerHTML = Object.keys(by).map(function (k) {
+    var keys = Object.keys(by).sort(function (x, y) { return by[y].n - by[x].n; }).slice(0, 100);
+    if (S.author && keys.indexOf(S.author) === -1 && by[S.author]) keys.unshift(S.author);
+    $("people").innerHTML = keys.map(function (k) {
       var p = by[k];
       return '<button type="button" class="person' + (S.author === k ? " on" : "") + '" data-author="' + esc(k) + '">' + avatar(p.a) +
         '<span class="who"><span class="nm"><span>' + esc(p.a.name) + "</span>" + (p.a.verified ? VBADGE : "") + "</span>" +
@@ -992,7 +1048,7 @@
   }
 
   function render(payload) {
-    if (!payload || (payload.version !== 2 && payload.version !== 3)) throw new Error("vault format not supported");
+    if (!payload || (payload.version < 2 || payload.version > 4)) throw new Error("vault format not supported");
     S.data = payload;
     var me = { name: "Cem Ozer", handle: "cemozerr" };
     $("rail-me").innerHTML = '<img class="av" src="/portrait-160.jpg" alt="" onerror="this.style.visibility=\'hidden\'">' + '<div class="who"><div style="font-weight:700">' + esc(me.name) + '</div><div style="color:var(--muted)">' + tabItems("bookmarks").length + " bookmarks · " + tabItems("likes").length + " likes</div></div>";
@@ -1004,7 +1060,8 @@
   function lock() {
     Object.keys(S.blobs).forEach(function (k) { URL.revokeObjectURL(S.blobs[k]); });
     if (S.io) { S.io.disconnect(); S.io = null; }
-    S.key = null; S.pending = {}; S.gen++;
+    S.key = null; S.pending = {}; S.gen++; S.full = {}; S.shown = 0;
+    if (S.more) { S.more.disconnect(); S.more = null; }
     S.data = null; S.blobs = {}; S.depth = 0; S.q = ""; S.author = ""; S.scrollY = 0; S.tab = "bookmarks";
     $("view").textContent = ""; $("people").textContent = ""; $("rail-me").textContent = "";
     $("q").value = ""; $("pw").value = ""; $("err").textContent = "";
