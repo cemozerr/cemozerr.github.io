@@ -663,11 +663,13 @@
     }).join("") + "</div>";
   }
 
+  // media URL: v4 vaults store bare file names and one base (index.mb); older ones stored full URLs
+  function murl(f) { return /^(https?:)?\/\//.test(f) || !S.data.mb ? f : S.data.mb + f; }
   function loadLazy(key) {
     if (S.blobs[key]) return Promise.resolve(S.blobs[key]);
     if (S.pending[key]) return S.pending[key];
     var a = S.data.assets[key], gen = S.gen;
-    S.pending[key] = fetch(a.f).then(function (r) {
+    S.pending[key] = fetch(murl(a.f)).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.arrayBuffer();
     }).then(function (buf) {
@@ -890,7 +892,7 @@
     if (!b || !b.d) return Promise.resolve(b);
     if (S.full[b.slug]) return Promise.resolve(S.full[b.slug]);
     var a = S.data.assets[b.d], gen = S.gen;
-    return fetch(a.f).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer(); })
+    return fetch(murl(a.f)).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer(); })
       .then(function (buf) { var x = new Uint8Array(buf); return crypto.subtle.decrypt({ name: "AES-GCM", iv: x.slice(0, 12) }, S.key, x.slice(12)); })
       .then(function (plain) { return a.z ? gunzipText(plain) : new TextDecoder().decode(plain); })
       .then(function (txt) {
