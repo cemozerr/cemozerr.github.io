@@ -256,6 +256,8 @@
 
   .vlink { position: relative; display: block; }
   .vlink img { width: 100%; display: block; max-height: 510px; object-fit: cover; background: var(--card); }
+  .vclick { cursor: pointer; min-height: 200px; background: var(--card); }
+  .vclick.busy .play { opacity: .5; }
   .vlink .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 56px; border-radius: 9999px;
     background: var(--blue); color: #fff; display: grid; place-items: center; border: 4px solid #fff; }
   .vlink .play svg.i { width: 24px; height: 24px; margin-left: 3px; }
@@ -478,6 +480,35 @@
       plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64ToBytes(V.iv) }, key, b64ToBytes(V.data));
     } catch (e) { throw new Error("wrong password"); }
     S.key = key;
+    remember(key);
+    return JSON.parse(V.z ? await gunzipText(plain) : new TextDecoder().decode(plain));
+  }
+
+  // remember this browser: the derived key (a non-extractable CryptoKey, so its bytes can't be read out) is kept in
+  // IndexedDB for 30 days; Lock forgets it. The password itself is never stored.
+  var KEEP_DAYS = 30;
+  function kdb(mode, fn) {
+    return new Promise(function (res, rej) {
+      if (!window.indexedDB) return rej(new Error("no indexedDB"));
+      var r = indexedDB.open("bookmarks-vault", 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore("k"); };
+      r.onerror = function () { rej(r.error); };
+      r.onsuccess = function () {
+        var tx = r.result.transaction("k", mode), q = fn(tx.objectStore("k"));
+        tx.oncomplete = function () { res(q && q.result); r.result.close(); };
+        tx.onerror = function () { rej(tx.error); };
+      };
+    });
+  }
+  function remember(key) { kdb("readwrite", function (st) { st.put({ key: key, exp: Date.now() + KEEP_DAYS * 864e5 }, "vault"); }).catch(function () {}); }
+  function forget() { return kdb("readwrite", function (st) { st.delete("vault"); }).catch(function () {}); }
+  async function resume() {
+    var rec = await kdb("readonly", function (st) { return st.get("vault"); });
+    if (!rec || !rec.key || rec.exp < Date.now()) { if (rec) forget(); return null; }
+    var V = await vaultReady(), plain;
+    try { plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64ToBytes(V.iv) }, rec.key, b64ToBytes(V.data)); }
+    catch (e) { forget(); return null; }   // password changed since: ask again
+    S.key = rec.key;
     return JSON.parse(V.z ? await gunzipText(plain) : new TextDecoder().decode(plain));
   }
   function gunzipText(buf) {
@@ -616,6 +647,11 @@
         var pAttr = isLazy(m.poster) ? ' data-asset="' + esc(m.poster) + '"' : ' src="' + asset(m.poster) + '"';
         return '<a class="vlink" href="' + esc(m.url) + '" target="_blank" rel="noopener noreferrer" title="Play on X">' +
           "<img" + pAttr + ratio + ' alt="Video">' + '<span class="play">' + icon("play") + "</span></a>";
+      }
+      if (m.type === "video" && isLazy(m.src)) {   // poster now, the (large) video only when played
+        var pv = m.poster ? (isLazy(m.poster) ? ' data-asset="' + esc(m.poster) + '"' : ' src="' + asset(m.poster) + '"') : "";
+        return '<div class="vlink vclick" role="button" tabindex="0" title="Play" data-video="' + esc(m.src) + '"' + (ratio ? ratio.replace('"', '"min-height:0;') : "") + ">" +
+          (pv ? "<img" + pv + ratio + ' alt="Video">' : "") + '<span class="play">' + icon("play") + "</span></div>";
       }
       if (m.type === "video") {
         var vAttrs = isLazy(m.src) ? ' data-asset="' + esc(m.src) + '"' : ' src="' + asset(m.src) + '"';
@@ -1021,6 +1057,19 @@
       go("#/" + encodeURIComponent(r.getAttribute("data-slug")));
       return;
     }
+    var vc = el.closest(".vclick");
+    if (vc && !vc.closest(".quote.openable")) {
+      e.stopPropagation();
+      if (vc.classList.contains("busy")) return;
+      vc.classList.add("busy");
+      loadLazy(vc.getAttribute("data-video")).then(function (u) {
+        var v = document.createElement("video");
+        v.controls = true; v.playsInline = true; v.autoplay = true; v.src = u;
+        var im = vc.querySelector("img"); if (im && im.getAttribute("style")) v.setAttribute("style", im.getAttribute("style"));
+        vc.replaceWith(v);
+      }, function () { vc.classList.remove("busy"); toast("Could not load the video"); });
+      return;
+    }
     var img = el.closest("img[data-zoom]");
     if (img && img.closest(".quote.openable")) img = null;   // media inside a quote card opens the quoted post, like X
     if (img && !img.getAttribute("src")) return;
@@ -1058,6 +1107,7 @@
   }
 
   function lock() {
+    forget();
     Object.keys(S.blobs).forEach(function (k) { URL.revokeObjectURL(S.blobs[k]); });
     if (S.io) { S.io.disconnect(); S.io = null; }
     S.key = null; S.pending = {}; S.gen++; S.full = {}; S.shown = 0;
@@ -1133,6 +1183,12 @@
 
   // Preview hook for the local layout harness; inert in production.
   if (window.PLAIN_PAYLOAD) render(window.PLAIN_PAYLOAD);
+  else {
+    $("gate").style.visibility = "hidden";   // no flash of the password form while checking for a remembered key
+    var showGate = function () { $("gate").style.visibility = ""; if (!S.data) $("pw").focus(); };
+    setTimeout(showGate, 4000);
+    resume().then(function (p) { if (p && !S.data) render(p); showGate(); }, showGate);
+  }
 })();
 </script>
 </body>
